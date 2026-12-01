@@ -10,6 +10,12 @@ interface Client {
   company_name: string
 }
 
+interface ExecutiveProfile {
+  id: string
+  name: string
+  email: string
+}
+
 interface LogEntry {
   id: string
   created_at: string
@@ -36,11 +42,15 @@ interface UsendEntry {
 
 export default function LogsPage() {
   const [assignedClients, setAssignedClients] = useState<Client[]>([])
+  const [executives, setExecutives] = useState<ExecutiveProfile[]>([])
   const [logs, setLogs] = useState<LogEntry[]>([])
   const [usendRequests, setUsendRequests] = useState<UsendEntry[]>([])
   const [loading, setLoading] = useState(true)
   const [currentUserName, setCurrentUserName] = useState('')
   const [userRole, setUserRole] = useState<string>('ejecutiva')
+
+  // Filtro por Ejecutiva (Solo Admin)
+  const [selectedExecutiveFilter, setSelectedExecutiveFilter] = useState<string>('ALL')
 
   // Parte 1: Estados Registro Cliente + Buscador Predictivo
   const [selectedClient, setSelectedClient] = useState('')
@@ -123,8 +133,6 @@ export default function LogsPage() {
     setUserRole(role)
 
     // 1. FILTRO DE MANDANTES SEGÚN PERFIL (ADMIN VE TODO / EJECUTIVA SOLO SU CARTERA)
-    let assignedIds: string[] = []
-
     if (role === 'admin') {
       const { data: allClients } = await supabase
         .from('clients')
@@ -132,13 +140,22 @@ export default function LogsPage() {
         .order('code', { ascending: true })
 
       if (allClients) setAssignedClients(allClients as Client[])
+
+      // Cargar lista de ejecutivas para el filtro exclusivo del Administrador
+      const { data: execList } = await supabase
+        .from('profiles')
+        .select('id, name, email')
+        .eq('role', 'ejecutiva')
+        .order('name', { ascending: true })
+
+      if (execList) setExecutives(execList as ExecutiveProfile[])
     } else {
       const { data: userAssignments } = await supabase
         .from('user_clients')
         .select('client_id')
         .eq('user_id', user.id)
 
-      assignedIds = (userAssignments || []).map((item) => item.client_id)
+      const assignedIds = (userAssignments || []).map((item) => item.client_id)
 
       if (assignedIds.length > 0) {
         const { data: myClients } = await supabase
@@ -184,6 +201,17 @@ export default function LogsPage() {
 
   const formatCode = (code?: number) => code ? String(code).padStart(3, '0') : '---'
 
+  // APLICAR FILTRO DE EJECUTIVA EN EL PERFIL ADMIN
+  const displayedLogs =
+    userRole === 'admin' && selectedExecutiveFilter !== 'ALL'
+      ? logs.filter((l) => l.user_id === selectedExecutiveFilter)
+      : logs
+
+  const displayedUsendRequests =
+    userRole === 'admin' && selectedExecutiveFilter !== 'ALL'
+      ? usendRequests.filter((u) => u.user_id === selectedExecutiveFilter)
+      : usendRequests
+
   // FILTRADO PREDICTIVO DE MANDANTES POR NOMBRE O CÓDIGO
   const predictiveClients = assignedClients.filter((c) => {
     const query = clientSearchQuery.toLowerCase().trim()
@@ -198,7 +226,7 @@ export default function LogsPage() {
 
   // FUNCIÓN DESCARGA EXCEL MULTI-PESTAÑA (.XLS)
   const handleExportExcel = () => {
-    if (logs.length === 0 && usendRequests.length === 0) {
+    if (displayedLogs.length === 0 && displayedUsendRequests.length === 0) {
       alert('No hay datos disponibles para exportar.')
       return
     }
@@ -272,7 +300,7 @@ export default function LogsPage() {
     <Cell ss:MergeAcross="5" ss:StyleID="HeaderTitle"><Data ss:Type="String">SERCOM-TRANSFARMA - REGISTRO DE GESTIONES POR EJECUTIVA</Data></Cell>
    </Row>
    <Row ss:Height="18">
-    <Cell ss:MergeAcross="5" ss:StyleID="SubTitle"><Data ss:Type="String">Fecha de exportación: ${currentDate} | Total registros: ${logs.length}</Data></Cell>
+    <Cell ss:MergeAcross="5" ss:StyleID="SubTitle"><Data ss:Type="String">Fecha de exportación: ${currentDate} | Total registros: ${displayedLogs.length}</Data></Cell>
    </Row>
    <Row/>
    <Row ss:Height="22">
@@ -283,7 +311,7 @@ export default function LogsPage() {
     <Cell ss:StyleID="TableHeader"><Data ss:Type="String">Detalle de la Gestión</Data></Cell>
     <Cell ss:StyleID="TableHeader"><Data ss:Type="String">Enlace / Adjunto</Data></Cell>
    </Row>
-   ${logs.map(l => `
+   ${displayedLogs.map(l => `
    <Row ss:Height="20">
     <Cell ss:StyleID="TableCell"><Data ss:Type="String">${formatDateTimeISO(l.created_at)}</Data></Cell>
     <Cell ss:StyleID="TableCellCode"><Data ss:Type="String">${formatCode(l.client?.code)}</Data></Cell>
@@ -307,7 +335,7 @@ export default function LogsPage() {
     <Cell ss:MergeAcross="4" ss:StyleID="HeaderTitle"><Data ss:Type="String">SERCOM-TRANSFARMA - REGISTRO DE SOLICITUDES A USEND</Data></Cell>
    </Row>
    <Row ss:Height="18">
-    <Cell ss:MergeAcross="4" ss:StyleID="SubTitle"><Data ss:Type="String">Fecha de exportación: ${currentDate} | Total solicitudes: ${usendRequests.length}</Data></Cell>
+    <Cell ss:MergeAcross="4" ss:StyleID="SubTitle"><Data ss:Type="String">Fecha de exportación: ${currentDate} | Total solicitudes: ${displayedUsendRequests.length}</Data></Cell>
    </Row>
    <Row/>
    <Row ss:Height="22">
@@ -317,7 +345,7 @@ export default function LogsPage() {
     <Cell ss:StyleID="TableHeader"><Data ss:Type="String">Asunto / Referencia</Data></Cell>
     <Cell ss:StyleID="TableHeader"><Data ss:Type="String">Enlace / Adjunto</Data></Cell>
    </Row>
-   ${usendRequests.map(r => `
+   ${displayedUsendRequests.map(r => `
    <Row ss:Height="20">
     <Cell ss:StyleID="TableCell"><Data ss:Type="String">${r.request_date}</Data></Cell>
     <Cell ss:StyleID="TableCell"><Data ss:Type="String">${r.request_time}</Data></Cell>
@@ -482,10 +510,10 @@ export default function LogsPage() {
     }
   }
 
-  // CÁLCULO ESTADÍSTICAS USEND
+  // CÁLCULO ESTADÍSTICAS USEND (RESPETANDO FILTRO DE EJECUTIVA SI ES ADMIN)
   const getFilteredUsendCount = () => {
     const now = new Date()
-    return usendRequests.filter(req => {
+    return displayedUsendRequests.filter(req => {
       const reqDate = new Date(req.request_date)
       const diffTime = Math.abs(now.getTime() - reqDate.getTime())
       const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24))
@@ -842,7 +870,7 @@ export default function LogsPage() {
 
         {/* PARTE 3: DASHBOARD ESTADÍSTICO Y REGISTROS */}
         <div className="bg-[#111e33] p-5 rounded-xl border border-cyan-900/40 shadow-xl space-y-6">
-          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-cyan-900/40 pb-4">
+          <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 border-b border-cyan-900/40 pb-4">
             <div>
               <h2 className="text-xs font-bold text-cyan-400 uppercase tracking-wider flex items-center space-x-2">
                 <span className="w-2 h-2 rounded-full bg-cyan-400 inline-block"></span>
@@ -851,20 +879,59 @@ export default function LogsPage() {
               <p className="text-[11px] text-slate-400">Consolidado de actividad y solicitudes registradas</p>
             </div>
 
-            <div className="flex items-center space-x-1 bg-[#0d1726] p-1 rounded-lg border border-cyan-900/50">
-              {(['day', 'week', 'month', 'quarter', 'semester', 'year'] as const).map((t) => (
-                <button
-                  key={t}
-                  onClick={() => setTimeFilter(t)}
-                  className={`text-[10px] font-bold px-3 py-1.5 rounded-md capitalize transition ${
-                    timeFilter === t
-                      ? 'bg-cyan-400 text-slate-950 shadow'
-                      : 'text-slate-400 hover:text-cyan-300'
-                  }`}
-                >
-                  {t === 'day' ? 'Día' : t === 'week' ? 'Semana' : t === 'month' ? 'Mes' : t === 'quarter' ? 'Trimestre' : t === 'semester' ? 'Semestre' : 'Año'}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-3">
+              {/* BOTÓN / SELECTOR FILTRAR POR EJECUTIVA (EXCLUSIVO PERFIL ADMIN) */}
+              {userRole === 'admin' && (
+                <div className="flex items-center space-x-2 bg-[#0d1726] px-3 py-1.5 rounded-lg border border-cyan-500/40">
+                  <span className="text-[10px] font-bold text-cyan-400 uppercase tracking-wider whitespace-nowrap">
+                    👤 Ejecutiva:
+                  </span>
+                  <select
+                    value={selectedExecutiveFilter}
+                    onChange={(e) => setSelectedExecutiveFilter(e.target.value)}
+                    className="bg-transparent text-slate-100 text-xs font-semibold focus:outline-none cursor-pointer pr-2"
+                  >
+                    <option value="ALL" className="bg-[#0e192b] text-cyan-300">
+                      Todas las Ejecutivas ({logs.length})
+                    </option>
+                    {executives.map((exec) => {
+                      const execLogsCount = logs.filter((l) => l.user_id === exec.id).length
+                      return (
+                        <option key={exec.id} value={exec.id} className="bg-[#0e192b] text-slate-100">
+                          {exec.name || exec.email} ({execLogsCount})
+                        </option>
+                      )
+                    })}
+                  </select>
+                  {selectedExecutiveFilter !== 'ALL' && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedExecutiveFilter('ALL')}
+                      className="text-[10px] text-rose-400 hover:text-rose-300 font-bold ml-1"
+                      title="Quitar filtro de ejecutiva"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* FILTRO DE PERIODO */}
+              <div className="flex items-center space-x-1 bg-[#0d1726] p-1 rounded-lg border border-cyan-900/50">
+                {(['day', 'week', 'month', 'quarter', 'semester', 'year'] as const).map((t) => (
+                  <button
+                    key={t}
+                    onClick={() => setTimeFilter(t)}
+                    className={`text-[10px] font-bold px-3 py-1.5 rounded-md capitalize transition ${
+                      timeFilter === t
+                        ? 'bg-cyan-400 text-slate-950 shadow'
+                        : 'text-slate-400 hover:text-cyan-300'
+                    }`}
+                  >
+                    {t === 'day' ? 'Día' : t === 'week' ? 'Semana' : t === 'month' ? 'Mes' : t === 'quarter' ? 'Trimestre' : t === 'semester' ? 'Semestre' : 'Año'}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -882,21 +949,21 @@ export default function LogsPage() {
             <div className="md:col-span-2 bg-[#0d1726] p-6 rounded-xl border border-cyan-900/40 space-y-4">
               <div className="flex justify-between items-center text-xs">
                 <span className="font-bold text-slate-200">Resumen General de Actividad</span>
-                <span className="font-mono text-cyan-400">{logs.length} Gestiones / {usendRequests.length} Usend</span>
+                <span className="font-mono text-cyan-400">{displayedLogs.length} Gestiones / {displayedUsendRequests.length} Usend</span>
               </div>
 
               <div className="w-full bg-[#172742] h-6 rounded-full overflow-hidden flex border border-cyan-900/40">
                 <div
                   className="bg-cyan-400 h-full transition-all duration-500 flex items-center justify-center text-[10px] font-extrabold text-slate-950"
-                  style={{ width: `${(logs.length / Math.max(1, logs.length + usendRequests.length)) * 100}%` }}
+                  style={{ width: `${(displayedLogs.length / Math.max(1, displayedLogs.length + displayedUsendRequests.length)) * 100}%` }}
                 >
-                  Gestiones ({logs.length})
+                  Gestiones ({displayedLogs.length})
                 </div>
                 <div
                   className="bg-emerald-400 h-full transition-all duration-500 flex items-center justify-center text-[10px] font-extrabold text-slate-950"
-                  style={{ width: `${(usendRequests.length / Math.max(1, logs.length + usendRequests.length)) * 100}%` }}
+                  style={{ width: `${(displayedUsendRequests.length / Math.max(1, displayedLogs.length + displayedUsendRequests.length)) * 100}%` }}
                 >
-                  Usend ({usendRequests.length})
+                  Usend ({displayedUsendRequests.length})
                 </div>
               </div>
             </div>
@@ -904,7 +971,11 @@ export default function LogsPage() {
 
           {/* TABLA 1: HISTORIAL DE GESTIONES POR CLIENTE */}
           <div className="space-y-3 pt-2">
-            <h3 className="text-xs font-bold text-cyan-400 uppercase tracking-wider">Historial de Gestiones por Cliente</h3>
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-bold text-cyan-400 uppercase tracking-wider">
+                Historial de Gestiones por Cliente ({displayedLogs.length})
+              </h3>
+            </div>
             <div className="overflow-x-auto rounded-lg border border-cyan-900/40">
               <table className="w-full text-left text-xs text-slate-200 divide-y divide-cyan-900/40">
                 <thead className="bg-[#182942] text-cyan-300 font-bold uppercase text-[10px] tracking-wider">
@@ -917,14 +988,14 @@ export default function LogsPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-cyan-900/30 bg-[#0e192b]">
-                  {logs.length === 0 ? (
+                  {displayedLogs.length === 0 ? (
                     <tr>
                       <td colSpan={5} className="text-center py-6 text-slate-500">
-                        No hay gestiones registradas.
+                        No hay gestiones registradas para el filtro seleccionado.
                       </td>
                     </tr>
                   ) : (
-                    logs.map((log) => (
+                    displayedLogs.map((log) => (
                       <tr key={log.id} className="hover:bg-[#172742]/70 transition">
                         <td className="px-4 py-3 font-mono text-emerald-400 whitespace-nowrap">
                           {formatDateTimeISO(log.created_at)}
@@ -972,7 +1043,9 @@ export default function LogsPage() {
 
           {/* TABLA 2: HISTORIAL DE SOLICITUDES USEND */}
           <div className="space-y-3 pt-4 border-t border-cyan-900/40">
-            <h3 className="text-xs font-bold text-emerald-400 uppercase tracking-wider">Historial de Solicitudes a Usend</h3>
+            <h3 className="text-xs font-bold text-emerald-400 uppercase tracking-wider">
+              Historial de Solicitudes a Usend ({displayedUsendRequests.length})
+            </h3>
             <div className="overflow-x-auto rounded-lg border border-cyan-900/40">
               <table className="w-full text-left text-xs text-slate-200 divide-y divide-cyan-900/40">
                 <thead className="bg-[#182942] text-emerald-300 font-bold uppercase text-[10px] tracking-wider">
@@ -984,14 +1057,14 @@ export default function LogsPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-cyan-900/30 bg-[#0e192b]">
-                  {usendRequests.length === 0 ? (
+                  {displayedUsendRequests.length === 0 ? (
                     <tr>
                       <td colSpan={4} className="text-center py-6 text-slate-500">
-                        No hay solicitudes registradas a Usend.
+                        No hay solicitudes registradas a Usend para el filtro seleccionado.
                       </td>
                     </tr>
                   ) : (
-                    usendRequests.map((req) => (
+                    displayedUsendRequests.map((req) => (
                       <tr key={req.id} className="hover:bg-[#172742]/70 transition">
                         <td className="px-4 py-3 font-mono text-emerald-400 whitespace-nowrap">
                           {req.request_date} {req.request_time}
