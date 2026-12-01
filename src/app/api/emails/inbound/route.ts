@@ -13,10 +13,10 @@ export async function POST(request: Request) {
     // 1. Extraer campos de manera flexible
     const rawSender = body.sender || body.from || body.from_email || body['from-email'] || '';
     const rawRecipient = body.recipient || body.to || body.to_email || body['to-email'] || '';
-    const rawSubject = body.subject || body.title || '(Sin asunto)';
+    const rawSubject = (body.subject || body.title || '(Sin asunto)').trim();
     const rawText = body.text || body.body || body['body-plain'] || body.html || '';
 
-    // 2. Construir el enlace directo a Gmail usando #all/<ID> para abrir el hilo sin errores de búsqueda
+    // 2. Construir el enlace directo a Gmail usando #all/<ID>
     const messageId = body['message-id'] || body.message_id || body.messageId || '';
     const gmailUrl = body.gmail_url || body.email_url || (
       messageId
@@ -78,7 +78,7 @@ export async function POST(request: Request) {
       }
     }
 
-    // 5. Guardar el correo en la tabla `emails`
+    // 5. Guardar el correo completo en la tabla `emails` (para respaldo y pop-up)
     const { data: emailRecord, error: emailError } = await supabaseAdmin
       .from('emails')
       .insert({
@@ -99,7 +99,7 @@ export async function POST(request: Request) {
       );
     }
 
-    // 6. Registrar automáticamente en la tabla `logs` (bitácora de gestiones) con gmail_url directo
+    // 6. Registrar automáticamente en la tabla `logs` consignando SOLO EL ASUNTO en `detail`
     let gestionSuccess = false;
     if (executiveId && clientId) {
       const { error: logError } = await supabaseAdmin
@@ -110,7 +110,7 @@ export async function POST(request: Request) {
           executive_name: executiveName || 'Ejecutiva',
           channel: 'EMAIL',
           summary: rawSubject,
-          detail: rawText,
+          detail: rawSubject,
           gmail_url: gmailUrl,
           created_at: new Date().toISOString(),
         });
